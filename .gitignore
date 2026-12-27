@@ -1,0 +1,30 @@
+# Android & Gradle build outputs
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+*.iml
+.gradle/
+build/
+app/build/
+local.properties
+.idea/
+captures/
+.externalNativeBuild/
+.cxx/
+
+# Signing keys & secrets (never commit!)
+*.jks
+*.keystore
+*.pem
+google-services.json
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*~
+
+# Local workspace attachments & skill metadata
+attachments/
+.agents/
