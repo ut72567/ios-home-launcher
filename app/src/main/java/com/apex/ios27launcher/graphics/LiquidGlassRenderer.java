@@ -45,6 +45,10 @@ public final class LiquidGlassRenderer {
             boolean drawCornerGlow,// strong top-right specular lens highlight (Weather / Clock / Search cards)
             float strokeWidthPx
     ) {
+        if (canvas == null || clipPath == null || localRect == null
+                || localRect.width() <= 1f || localRect.height() <= 1f) {
+            return;
+        }
         // 1. Subtle floating elevation shadow
         SHADOW_PAINT.setColor(Color.argb(blackCrystal ? 95 : 58, 0, 0, 0));
         canvas.save();

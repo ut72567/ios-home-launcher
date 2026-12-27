@@ -76,10 +76,10 @@ public final class WidgetRenderer {
 
         switch (item.type) {
             case HomeItem.TYPE_WIDGET_CLOCK:
-                drawClockWidget(canvas, localRect, density);
+                drawClockWidget(canvas, localRect, prefs, density);
                 break;
             case HomeItem.TYPE_WIDGET_WEATHER:
-                drawWeatherWidget(canvas, localRect, weather, density);
+                drawWeatherWidget(canvas, localRect, weather, prefs, density);
                 break;
             case HomeItem.TYPE_WIDGET_SEARCH:
                 drawSearchWidget(canvas, localRect, density);
@@ -95,7 +95,7 @@ public final class WidgetRenderer {
         }
     }
 
-    private void drawClockWidget(Canvas canvas, RectF r, float density) {
+    private void drawClockWidget(Canvas canvas, RectF r, LauncherPrefs prefs, float density) {
         // Perimeter rounded-square tick ring (signature iOS 27 clock widget look!)
         float pad = 7.5f * density;
         innerRect.set(r.left + pad, r.top + pad, r.right - pad, r.bottom - pad);
@@ -109,8 +109,10 @@ public final class WidgetRenderer {
         float[] tan = new float[2];
 
         Calendar cal = Calendar.getInstance();
-        int hour = cal.get(Calendar.HOUR);
-        if (hour == 0) hour = 12;
+        boolean is24 = prefs != null && prefs.isClock24Hour();
+        boolean showSec = prefs == null || prefs.isClockSecondsTick();
+        int hour = is24 ? cal.get(Calendar.HOUR_OF_DAY) : cal.get(Calendar.HOUR);
+        if (!is24 && hour == 0) hour = 12;
         int minute = cal.get(Calendar.MINUTE);
         int second = cal.get(Calendar.SECOND);
 
@@ -122,31 +124,34 @@ public final class WidgetRenderer {
             float nx = -tan[1];
             float ny = tan[0];
             float tickLen = (i % 5 == 0) ? 7.0f * density : 4.2f * density;
-            // Subtle progress highlight around the second tick
-            int alpha = (i == second) ? 245 : ((i % 5 == 0) ? 210 : 120);
+            int alpha = (showSec && i == second) ? 255 : ((i % 5 == 0) ? 210 : 120);
             tickPaint.setColor(Color.argb(alpha, 255, 253, 250));
             canvas.drawLine(pos[0], pos[1], pos[0] + nx * tickLen, pos[1] + ny * tickLen, tickPaint);
         }
 
-        // Giant translucent rounded numerals (e.g., "5:10")
-        String timeStr = String.format(Locale.US, "%d:%02d", hour, minute);
+        String timeStr = is24
+                ? String.format(Locale.US, "%02d:%02d", hour, minute)
+                : String.format(Locale.US, "%d:%02d", hour, minute);
         textPaint.setTypeface(Typeface.create("sans-serif-condensed", Typeface.BOLD));
         textPaint.setTextAlign(Paint.Align.CENTER);
         textPaint.setTextSize(r.height() * 0.42f);
         textPaint.setColor(Color.argb(232, 248, 246, 242));
         Paint.FontMetrics fm = textPaint.getFontMetrics();
         float baseline = r.centerY() - (fm.ascent + fm.descent) * 0.5f;
-        // Subtle inner drop shadow for glass depth
         textPaint.setShadowLayer(4f * density, 0f, 1.5f * density, Color.argb(48, 0, 0, 0));
         canvas.drawText(timeStr, r.centerX(), baseline, textPaint);
         textPaint.clearShadowLayer();
     }
 
-    private void drawWeatherWidget(Canvas canvas, RectF r, WidgetWeatherData w, float density) {
+    private void drawWeatherWidget(Canvas canvas, RectF r, WidgetWeatherData w, LauncherPrefs prefs, float density) {
         String city = w != null ? w.city : "Hyderabad";
-        int cur = w != null ? w.currentTempC : 34;
-        int hi = w != null ? w.highTempC : 35;
-        int lo = w != null ? w.lowTempC : 26;
+        boolean useF = prefs != null && prefs.isUseFahrenheit();
+        int curC = w != null ? w.currentTempC : 34;
+        int hiC = w != null ? w.highTempC : 35;
+        int loC = w != null ? w.lowTempC : 26;
+        int cur = useF ? Math.round(curC * 9f / 5f + 32f) : curC;
+        int hi = useF ? Math.round(hiC * 9f / 5f + 32f) : hiC;
+        int lo = useF ? Math.round(loC * 9f / 5f + 32f) : loC;
         String cond = w != null ? w.condition : "Mostly Cloudy";
 
         float padX = r.width() * 0.11f;

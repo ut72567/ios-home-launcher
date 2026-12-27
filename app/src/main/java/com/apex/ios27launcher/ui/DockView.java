@@ -82,14 +82,17 @@ public final class DockView extends View {
         boolean blackCrystal = prefs.getIconStyle() == LauncherPrefs.STYLE_BLACK_CRYSTAL;
         int tint = prefs.getIconStyle() == LauncherPrefs.STYLE_TINTED ? prefs.getTintColor() : 0;
         float tintAlpha = prefs.getIconStyle() == LauncherPrefs.STYLE_TINTED ? 0.24f : 0f;
-        float radius = h * 0.36f;
+        int dockStyle = prefs.getDockStyle();
+        float radius = dockStyle == LauncherPrefs.DOCK_COMPACT ? h * 0.28f : h * 0.36f;
 
-        SquirclePath.build(dockPath, dockLocal, radius);
-        LiquidGlassRenderer.drawGlassCard(
-                canvas, dockPath, dockLocal, dockScreen, glassEngine, radius,
-                Math.max(0.18f, prefs.getGlassFrost()),
-                tint, tintAlpha, blackCrystal, false, 1.3f * density
-        );
+        if (dockStyle != LauncherPrefs.DOCK_MINIMAL_CLEAR) {
+            SquirclePath.build(dockPath, dockLocal, radius);
+            LiquidGlassRenderer.drawGlassCard(
+                    canvas, dockPath, dockLocal, dockScreen, glassEngine, radius,
+                    Math.max(0.18f, prefs.getGlassFrost()),
+                    tint, tintAlpha, blackCrystal, false, 1.3f * density
+            );
+        }
 
         if (dockKeys == null || dockKeys.isEmpty()) return;
         int count = Math.min(4, dockKeys.size());

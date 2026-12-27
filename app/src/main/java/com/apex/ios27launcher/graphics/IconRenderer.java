@@ -247,113 +247,145 @@ public final class IconRenderer {
     }
 
     private static Bitmap getOrBuildFullBitmap(AppEntry app) {
+        if (app == null || app.iconDrawable == null) return null;
         String key = app.getKey();
         Bitmap cached = FULL_CACHE.get(key);
-        if (cached != null) return cached;
-        if (app.iconDrawable == null) return null;
+        if (cached != null && !cached.isRecycled()) return cached;
 
-        Bitmap bmp = Bitmap.createBitmap(GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(bmp);
-        app.iconDrawable.setBounds(0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
-        app.iconDrawable.draw(c);
-        FULL_CACHE.put(key, bmp);
-        return bmp;
+        try {
+            Bitmap bmp = Bitmap.createBitmap(GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(bmp);
+            Drawable d = app.iconDrawable.getConstantState() != null
+                    ? app.iconDrawable.getConstantState().newDrawable()
+                    : app.iconDrawable;
+            d.setBounds(0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
+            d.draw(c);
+            FULL_CACHE.put(key, bmp);
+            return bmp;
+        } catch (Throwable ignored) {
+            return null;
+        }
     }
 
     /**
      * Converts any Android app icon (AdaptiveIcon foreground or legacy icon) into a
-     * crisp, high-contrast white alpha glyph mask suitable for iOS 27 Clear Liquid Glass!
+     * crisp, high-contrast white alpha glyph mask suitable for iOS 27 Clear Liquid Glass.
+     * Fully hardened against HARDWARE bitmaps, broken drawables, and low-RAM devices.
      */
     private static Bitmap getOrBuildMonoGlyph(AppEntry app) {
+        if (app == null) return null;
         String key = app.getKey();
         Bitmap cached = MONO_CACHE.get(key);
-        if (cached != null) return cached;
+        if (cached != null && !cached.isRecycled()) return cached;
 
-        Bitmap src = Bitmap.createBitmap(GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE, Bitmap.Config.ARGB_8888);
-        Canvas c = new Canvas(src);
+        Bitmap src = null;
+        try {
+            src = Bitmap.createBitmap(GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE, Bitmap.Config.ARGB_8888);
+            Canvas c = new Canvas(src);
 
-        boolean usedAdaptiveFg = false;
-        if (app.foregroundDrawable != null) {
-            // Adaptive foregrounds have generous safe padding; crop nicely to maximize crisp glyph size
-            int expand = Math.round(GLYPH_CACHE_SIZE * 0.19f);
-            app.foregroundDrawable.setBounds(-expand, -expand, GLYPH_CACHE_SIZE + expand, GLYPH_CACHE_SIZE + expand);
-            app.foregroundDrawable.draw(c);
-            usedAdaptiveFg = true;
-        } else if (Build.VERSION.SDK_INT >= 26 && app.iconDrawable instanceof AdaptiveIconDrawable) {
-            Drawable fg = ((AdaptiveIconDrawable) app.iconDrawable).getForeground();
-            if (fg != null) {
-                int expand = Math.round(GLYPH_CACHE_SIZE * 0.19f);
-                fg.setBounds(-expand, -expand, GLYPH_CACHE_SIZE + expand, GLYPH_CACHE_SIZE + expand);
-                fg.draw(c);
-                usedAdaptiveFg = true;
-            }
-        }
-
-        if (!usedAdaptiveFg && app.iconDrawable != null) {
-            app.iconDrawable.setBounds(0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
-            app.iconDrawable.draw(c);
-        }
-
-        int[] px = new int[GLYPH_CACHE_SIZE * GLYPH_CACHE_SIZE];
-        src.getPixels(px, 0, GLYPH_CACHE_SIZE, 0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
-
-        if (usedAdaptiveFg) {
-            // Preserve crisp silhouette alpha & luminance gradation for glass depth
-            for (int i = 0; i < px.length; i++) {
-                int p = px[i];
-                int a = Color.alpha(p);
-                if (a < 18) {
-                    px[i] = 0;
-                    continue;
+            boolean usedAdaptiveFg = false;
+            if (app.foregroundDrawable != null) {
+                try {
+                    Drawable fg = app.foregroundDrawable.getConstantState() != null
+                            ? app.foregroundDrawable.getConstantState().newDrawable()
+                            : app.foregroundDrawable;
+                    int expand = Math.round(GLYPH_CACHE_SIZE * 0.19f);
+                    fg.setBounds(-expand, -expand, GLYPH_CACHE_SIZE + expand, GLYPH_CACHE_SIZE + expand);
+                    fg.draw(c);
+                    usedAdaptiveFg = true;
+                } catch (Throwable ignored) {
+                    // Fallback to full icon below
                 }
-                int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
-                float lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f;
-                // Keep dark logos opaque while gently sculpting bright highlights
-                int outA = Math.min(255, Math.round(a * (0.72f + 0.28f * lum)));
-                px[i] = Color.argb(outA, 255, 255, 255);
-            }
-        } else {
-            // Legacy opaque icon: sample corner background color and extract foreground emblem
-            int bg = sampleEdgeColor(px, GLYPH_CACHE_SIZE);
-            int br = Color.red(bg), bgG = Color.green(bg), bb = Color.blue(bg);
-            int fgHits = 0;
-            int[] out = new int[px.length];
-            for (int i = 0; i < px.length; i++) {
-                int p = px[i];
-                int a = Color.alpha(p);
-                if (a < 32) {
-                    out[i] = 0;
-                    continue;
-                }
-                int dr = Color.red(p) - br;
-                int dg = Color.green(p) - bgG;
-                int db = Color.blue(p) - bb;
-                float dist = (float) Math.sqrt(dr * dr + dg * dg + db * db) / 441.67f;
-                if (dist > 0.14f) {
-                    int outA = Math.min(255, Math.round(Math.min(1f, (dist - 0.10f) * 3.8f) * a));
-                    out[i] = Color.argb(outA, 255, 255, 255);
-                    fgHits++;
+            } else if (Build.VERSION.SDK_INT >= 26 && app.iconDrawable instanceof AdaptiveIconDrawable) {
+                try {
+                    Drawable fg = ((AdaptiveIconDrawable) app.iconDrawable).getForeground();
+                    if (fg != null) {
+                        int expand = Math.round(GLYPH_CACHE_SIZE * 0.19f);
+                        fg.setBounds(-expand, -expand, GLYPH_CACHE_SIZE + expand, GLYPH_CACHE_SIZE + expand);
+                        fg.draw(c);
+                        usedAdaptiveFg = true;
+                    }
+                } catch (Throwable ignored) {
                 }
             }
-            if (fgHits > GLYPH_CACHE_SIZE * 4) {
-                px = out;
-            } else {
-                // Fallback: luminance cutout
+
+            if (!usedAdaptiveFg && app.iconDrawable != null) {
+                try {
+                    Drawable d = app.iconDrawable.getConstantState() != null
+                            ? app.iconDrawable.getConstantState().newDrawable()
+                            : app.iconDrawable;
+                    d.setBounds(0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
+                    d.draw(c);
+                } catch (Throwable ignored) {
+                    // Draw a clean fallback rounded glyph square so icon never crashes
+                    Paint fp = new Paint(Paint.ANTI_ALIAS_FLAG);
+                    fp.setColor(Color.WHITE);
+                    c.drawRoundRect(28, 28, GLYPH_CACHE_SIZE - 28, GLYPH_CACHE_SIZE - 28, 22, 22, fp);
+                }
+            }
+
+            int[] px = new int[GLYPH_CACHE_SIZE * GLYPH_CACHE_SIZE];
+            src.getPixels(px, 0, GLYPH_CACHE_SIZE, 0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
+
+            if (usedAdaptiveFg) {
                 for (int i = 0; i < px.length; i++) {
                     int p = px[i];
                     int a = Color.alpha(p);
-                    float lum = (0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f;
-                    int outA = Math.min(255, Math.round(a * Math.max(0.25f, lum)));
+                    if (a < 18) {
+                        px[i] = 0;
+                        continue;
+                    }
+                    int r = Color.red(p), g = Color.green(p), b = Color.blue(p);
+                    float lum = (0.299f * r + 0.587f * g + 0.114f * b) / 255f;
+                    int outA = Math.min(255, Math.round(a * (0.72f + 0.28f * lum)));
                     px[i] = Color.argb(outA, 255, 255, 255);
                 }
+            } else {
+                int bg = sampleEdgeColor(px, GLYPH_CACHE_SIZE);
+                int br = Color.red(bg), bgG = Color.green(bg), bb = Color.blue(bg);
+                int fgHits = 0;
+                int[] out = new int[px.length];
+                for (int i = 0; i < px.length; i++) {
+                    int p = px[i];
+                    int a = Color.alpha(p);
+                    if (a < 32) {
+                        out[i] = 0;
+                        continue;
+                    }
+                    int dr = Color.red(p) - br;
+                    int dg = Color.green(p) - bgG;
+                    int db = Color.blue(p) - bb;
+                    float dist = (float) Math.sqrt(dr * dr + dg * dg + db * db) / 441.67f;
+                    if (dist > 0.14f) {
+                        int outA = Math.min(255, Math.round(Math.min(1f, (dist - 0.10f) * 3.8f) * a));
+                        out[i] = Color.argb(outA, 255, 255, 255);
+                        fgHits++;
+                    }
+                }
+                if (fgHits > GLYPH_CACHE_SIZE * 4) {
+                    px = out;
+                } else {
+                    for (int i = 0; i < px.length; i++) {
+                        int p = px[i];
+                        int a = Color.alpha(p);
+                        float lum = (0.299f * Color.red(p) + 0.587f * Color.green(p) + 0.114f * Color.blue(p)) / 255f;
+                        int outA = Math.min(255, Math.round(a * Math.max(0.25f, lum)));
+                        px[i] = Color.argb(outA, 255, 255, 255);
+                    }
+                }
+            }
+
+            Bitmap mono = Bitmap.createBitmap(GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE, Bitmap.Config.ARGB_8888);
+            mono.setPixels(px, 0, GLYPH_CACHE_SIZE, 0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
+            MONO_CACHE.put(key, mono);
+            return mono;
+        } catch (Throwable ignored) {
+            return null;
+        } finally {
+            if (src != null && !src.isRecycled()) {
+                src.recycle();
             }
         }
-
-        Bitmap mono = Bitmap.createBitmap(GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE, Bitmap.Config.ARGB_8888);
-        mono.setPixels(px, 0, GLYPH_CACHE_SIZE, 0, 0, GLYPH_CACHE_SIZE, GLYPH_CACHE_SIZE);
-        src.recycle();
-        MONO_CACHE.put(key, mono);
-        return mono;
     }
 
     private static int sampleEdgeColor(int[] px, int size) {

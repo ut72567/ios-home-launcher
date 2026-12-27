@@ -115,30 +115,39 @@ public final class GlassEngine {
     }
 
     public void loadWallpaper(Context ctx, int wallpaperId, float frost) {
-        boolean sameWall = (wallpaperId == currentWallpaperId && rawWallpaper != null);
-        if (sameWall && Math.abs(frost - currentFrost) < 0.02f && blurredWallpaper != null) {
-            return;
-        }
-        if (!sameWall) {
-            currentWallpaperId = wallpaperId;
-            Bitmap decoded = decodeWallpaper(ctx, wallpaperId);
-            if (decoded != null) {
-                rawWallpaper = centerCropScale(decoded, screenW, screenH);
-                if (decoded != rawWallpaper) decoded.recycle();
-                analyzePalette(rawWallpaper);
-                // Mildly blurred base for crystal-clear refraction lensing
-                clearLensedWallpaper = createBlurredCopy(rawWallpaper, 0.18f, 3);
+        try {
+            boolean sameWall = (wallpaperId == currentWallpaperId && rawWallpaper != null && !rawWallpaper.isRecycled());
+            if (sameWall && Math.abs(frost - currentFrost) < 0.02f && blurredWallpaper != null && !blurredWallpaper.isRecycled()) {
+                return;
             }
+            if (!sameWall) {
+                currentWallpaperId = wallpaperId;
+                Bitmap decoded = decodeWallpaper(ctx, wallpaperId);
+                if (decoded != null) {
+                    Bitmap scaled = centerCropScale(decoded, Math.max(100, Math.min(1080, screenW)), Math.max(200, Math.min(2340, screenH)));
+                    if (scaled != null) {
+                        rawWallpaper = scaled;
+                        if (decoded != scaled && !decoded.isRecycled()) decoded.recycle();
+                        analyzePalette(rawWallpaper);
+                        clearLensedWallpaper = createBlurredCopy(rawWallpaper, 0.18f, 3);
+                    }
+                }
+            }
+            rebuildBlur(frost);
+            notifyChanged();
+        } catch (Throwable ignored) {
+            // Keep existing wallpaper or fallback gradient color
         }
-        rebuildBlur(frost);
-        notifyChanged();
     }
 
     public void updateFrost(float frost) {
-        if (rawWallpaper == null) return;
-        if (Math.abs(frost - currentFrost) < 0.015f && blurredWallpaper != null) return;
-        rebuildBlur(frost);
-        notifyChanged();
+        try {
+            if (rawWallpaper == null || rawWallpaper.isRecycled()) return;
+            if (Math.abs(frost - currentFrost) < 0.015f && blurredWallpaper != null && !blurredWallpaper.isRecycled()) return;
+            rebuildBlur(frost);
+            notifyChanged();
+        } catch (Throwable ignored) {
+        }
     }
 
     private void rebuildBlur(float frost) {
@@ -160,19 +169,20 @@ public final class GlassEngine {
                 if (d instanceof BitmapDrawable) {
                     Bitmap b = ((BitmapDrawable) d).getBitmap();
                     if (b != null && !b.isRecycled()) {
-                        return b.copy(Bitmap.Config.ARGB_8888, false);
+                        Bitmap copy = b.copy(Bitmap.Config.ARGB_8888, false);
+                        if (copy != null) return copy;
                     }
                 } else if (d != null) {
-                    Bitmap b = Bitmap.createBitmap(screenW, screenH, Bitmap.Config.ARGB_8888);
+                    int tw = Math.max(100, Math.min(1080, screenW));
+                    int th = Math.max(200, Math.min(2340, screenH));
+                    Bitmap b = Bitmap.createBitmap(tw, th, Bitmap.Config.ARGB_8888);
                     Canvas c = new Canvas(b);
-                    d.setBounds(0, 0, screenW, screenH);
+                    d.setBounds(0, 0, tw, th);
                     d.draw(c);
                     return b;
                 }
-            } catch (SecurityException ignored) {
-                // Fall through to bundled Silk Bronze wallpaper if permission restricted
-            } catch (Exception ignored) {
-                // Fall through gracefully
+            } catch (Throwable ignored) {
+                // Fall through to bundled Silk Bronze wallpaper if permission/HW bitmap restricted
             }
         }
 
@@ -182,9 +192,21 @@ public final class GlassEngine {
         } else if (id == LauncherPrefs.WALL_IRIDESCENT_GLASS) {
             resId = R.drawable.wallpaper_iridescent_glass;
         }
-        BitmapFactory.Options opts = new BitmapFactory.Options();
-        opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
-        return BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
+        try {
+            BitmapFactory.Options opts = new BitmapFactory.Options();
+            opts.inPreferredConfig = Bitmap.Config.ARGB_8888;
+            opts.inMutable = false;
+            return BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
+        } catch (OutOfMemoryError oom) {
+            try {
+                BitmapFactory.Options opts = new BitmapFactory.Options();
+                opts.inSampleSize = 2;
+                opts.inPreferredConfig = Bitmap.Config.RGB_565;
+                return BitmapFactory.decodeResource(ctx.getResources(), resId, opts);
+            } catch (Throwable ignored) {
+                return null;
+            }
+        }
     }
 
     private static Bitmap centerCropScale(Bitmap src, int targetW, int targetH) {

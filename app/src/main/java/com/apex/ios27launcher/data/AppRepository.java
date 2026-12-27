@@ -45,20 +45,29 @@ public final class AppRepository {
         String selfPkg = context.getPackageName();
         Intent intent = new Intent(Intent.ACTION_MAIN);
         intent.addCategory(Intent.CATEGORY_LAUNCHER);
-        List<ResolveInfo> resolved = pm.queryIntentActivities(intent, 0);
+        List<ResolveInfo> resolved;
+        try {
+            resolved = pm.queryIntentActivities(intent, 0);
+        } catch (Throwable ignored) {
+            resolved = Collections.emptyList();
+        }
         if (resolved == null) resolved = Collections.emptyList();
 
         for (ResolveInfo ri : resolved) {
-            if (ri.activityInfo == null) continue;
+            if (ri == null || ri.activityInfo == null) continue;
             String pkg = ri.activityInfo.packageName;
             String cls = ri.activityInfo.name;
-            if (selfPkg.equals(pkg)) continue;
+            if (pkg == null || cls == null || selfPkg.equals(pkg)) continue;
 
             String key = pkg + "/" + cls;
             if (byKey.containsKey(key)) continue;
 
-            CharSequence cs = ri.loadLabel(pm);
-            String label = cs != null ? cs.toString() : pkg;
+            String label = pkg;
+            try {
+                CharSequence cs = ri.loadLabel(pm);
+                if (cs != null && cs.length() > 0) label = cs.toString();
+            } catch (Throwable ignored) {
+            }
             Drawable icon = null;
             Drawable fg = null;
             try {
@@ -66,7 +75,7 @@ public final class AppRepository {
                 if (Build.VERSION.SDK_INT >= 26 && icon instanceof AdaptiveIconDrawable) {
                     fg = ((AdaptiveIconDrawable) icon).getForeground();
                 }
-            } catch (Exception ignored) {
+            } catch (Throwable ignored) {
                 // Keep null; renderer handles gracefully
             }
 

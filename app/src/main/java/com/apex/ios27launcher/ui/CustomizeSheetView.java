@@ -41,6 +41,7 @@ public final class CustomizeSheetView extends FrameLayout {
         void onRedo();
         void onResetLayout();
         void onCityChanged(String city);
+        void onOpenSettings();
         void onDismissRequested();
     }
 
@@ -211,7 +212,13 @@ public final class CustomizeSheetView extends FrameLayout {
         sysScroll.setHorizontalScrollBarEnabled(false);
         LinearLayout sysRow = new LinearLayout(context);
         sysRow.setOrientation(LinearLayout.HORIZONTAL);
-        sysRow.addView(marginRight(pillButton(context, "Set Default Home", true, d, v -> status.openDefaultHomeSettings()), 8, d));
+        sysRow.addView(marginRight(pillButton(context, "All Settings \u203A", true, d, v -> {
+            if (callback != null) {
+                callback.onDismissRequested();
+                callback.onOpenSettings();
+            }
+        }), 8, d));
+        sysRow.addView(marginRight(pillButton(context, "Set Default Home", false, d, v -> status.openDefaultHomeSettings()), 8, d));
         String badgeState = BadgeListenerService.isPermissionGranted(context) ? "Badges: Active" : "Enable Badges";
         sysRow.addView(marginRight(pillButton(context, badgeState, false, d, v -> status.openNotificationAccessSettings()), 8, d));
         sysRow.addView(pillButton(context, "Weather City", false, d, v -> promptWeatherCity()));

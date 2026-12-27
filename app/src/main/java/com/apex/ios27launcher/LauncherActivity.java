@@ -112,63 +112,95 @@ public final class LauncherActivity extends Activity {
         }
     };
 
+    private final BroadcastReceiver settingsActionReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (intent == null || intent.getAction() == null) return;
+            String action = intent.getAction();
+            if (SettingsActivity.ACTION_RESET_LAYOUT.equals(action)) {
+                layoutStore.resetToReferenceLayout(appRepo);
+                rebuildPages();
+            } else if (SettingsActivity.ACTION_ADD_WIDGET.equals(action)) {
+                int wType = intent.getIntExtra(SettingsActivity.EXTRA_WIDGET_TYPE, HomeItem.TYPE_WIDGET_CLOCK);
+                layoutStore.placeWidget(wType, 2, 2);
+                rebuildPages();
+            }
+        }
+    };
+
+    private boolean receiversRegistered = false;
+
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        setupEdgeToEdge();
+        try {
+            prefs = new LauncherPrefs(this);
+            glassEngine = new GlassEngine();
+            appRepo = new AppRepository(this);
+            layoutStore = new LayoutStore(this);
+            statusProvider = new SystemStatusProvider(this);
+            weatherData = new WidgetWeatherData();
+            weatherData.city = prefs.getWeatherCity();
 
-        prefs = new LauncherPrefs(this);
-        glassEngine = new GlassEngine();
-        appRepo = new AppRepository(this);
-        layoutStore = new LayoutStore(this);
-        statusProvider = new SystemStatusProvider(this);
-        weatherData = new WidgetWeatherData();
-        weatherData.city = prefs.getWeatherCity();
+            int screenW = Math.max(320, getResources().getDisplayMetrics().widthPixels);
+            int screenH = Math.max(480, getResources().getDisplayMetrics().heightPixels);
+            glassEngine.setScreenSize(screenW, screenH);
+            glassEngine.loadWallpaper(this, prefs.getWallpaperId(), prefs.getGlassFrost());
 
-        int screenW = getResources().getDisplayMetrics().widthPixels;
-        int screenH = getResources().getDisplayMetrics().heightPixels;
-        glassEngine.setScreenSize(screenW, screenH);
-        glassEngine.loadWallpaper(this, prefs.getWallpaperId(), prefs.getGlassFrost());
-        glassEngine.addListener(this::refreshAllVisuals);
+            appRepo.reload();
+            appRepo.applyBadgeCounts(BadgeListenerService.getLatestCounts());
+            layoutStore.loadOrSeed(appRepo);
 
-        appRepo.reload();
-        appRepo.applyBadgeCounts(BadgeListenerService.getLatestCounts());
-        layoutStore.loadOrSeed(appRepo);
+            buildUi();
+            setContentView(rootLayout);
+            setupEdgeToEdge();
+            glassEngine.addListener(this::refreshAllVisuals);
 
-        buildUi();
-        setContentView(rootLayout);
+            gyroParallax = new GyroParallax(this, (px, py) -> {
+                if (!prefs.isGyroParallax() || wallpaperView == null) return;
+                glassEngine.setParallax(px, py);
+                wallpaperView.invalidate();
+                if (currentPage >= 0 && currentPage < pageViews.size()) {
+                    pageViews.get(currentPage).invalidate();
+                }
+                if (dockView != null) dockView.invalidate();
+                if (searchPillView != null) searchPillView.invalidate();
+            });
 
-        gyroParallax = new GyroParallax(this, (px, py) -> {
-            if (!prefs.isGyroParallax()) return;
-            glassEngine.setParallax(px, py);
-            wallpaperView.invalidate();
-            if (currentPage < pageViews.size()) {
-                pageViews.get(currentPage).invalidate();
-            }
-            dockView.invalidate();
-            searchPillView.invalidate();
-        });
-
-        registerReceivers();
-        fetchWeather();
+            registerReceivers();
+            fetchWeather();
+        } catch (Throwable fatal) {
+            String stack = Ios27Application.formatStack(Thread.currentThread(), fatal);
+            new LauncherPrefs(this).setLastCrashLog(stack);
+            Intent i = new Intent(this, CrashActivity.class);
+            i.putExtra(CrashActivity.EXTRA_STACK_TRACE, stack);
+            startActivity(i);
+            finish();
+        }
     }
 
     private void setupEdgeToEdge() {
-        Window window = getWindow();
-        if (window == null) return;
-        window.setStatusBarColor(Color.TRANSPARENT);
-        window.setNavigationBarColor(Color.TRANSPARENT);
-        if (Build.VERSION.SDK_INT >= 30) {
-            window.setDecorFitsSystemWindows(false);
-            WindowInsetsController controller = window.getInsetsController();
-            if (controller != null) {
-                // Keep crisp light status icons against rich bronze/obsidian glass wallpaper
-                controller.setSystemBarsAppearance(
-                        0,
-                        WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
-                                | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
-                );
+        try {
+            Window window = getWindow();
+            if (window == null) return;
+            window.setStatusBarColor(Color.TRANSPARENT);
+            window.setNavigationBarColor(Color.TRANSPARENT);
+            if (Build.VERSION.SDK_INT >= 30) {
+                window.setDecorFitsSystemWindows(false);
+                View decor = window.getDecorView();
+                if (decor != null) {
+                    WindowInsetsController controller = decor.getWindowInsetsController();
+                    if (controller != null) {
+                        controller.setSystemBarsAppearance(
+                                0,
+                                WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS
+                                        | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
+                        );
+                    }
+                }
             }
+        } catch (Throwable ignored) {
+            // Never crash on OEM WindowInsets quirks
         }
     }
 
@@ -204,11 +236,10 @@ public final class LauncherActivity extends Activity {
 
             @Override
             public void onSwipeDown(boolean fromRightCorner) {
-                if (fromRightCorner) {
-                    openControlCenter();
-                } else {
-                    openSpotlight();
-                }
+                int action = fromRightCorner
+                        ? prefs.getSwipeDownRightAction()
+                        : prefs.getSwipeDownCenterAction();
+                performGestureAction(action);
             }
         });
         homeShell.addView(pager, new LinearLayout.LayoutParams(
@@ -301,6 +332,11 @@ public final class LauncherActivity extends Activity {
             @Override
             public void onCustomizeRequested() {
                 openCustomizeSheet();
+            }
+
+            @Override
+            public void onSettingsRequested() {
+                openSettingsActivity();
             }
         });
         controlCenterOverlay.setVisibility(View.GONE);
@@ -544,6 +580,11 @@ public final class LauncherActivity extends Activity {
             }
 
             @Override
+            public void onOpenSettings() {
+                openSettingsActivity();
+            }
+
+            @Override
             public void onDismissRequested() {
                 closeCustomizeSheet();
             }
@@ -573,20 +614,68 @@ public final class LauncherActivity extends Activity {
         rebuildPages();
     }
 
-    private void registerReceivers() {
-        IntentFilter badgeFilter = new IntentFilter(BadgeListenerService.ACTION_BADGES_UPDATED);
-        IntentFilter pkgFilter = new IntentFilter();
-        pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
-        pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
-        pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
-        pkgFilter.addDataScheme("package");
+    private void openSettingsActivity() {
+        try {
+            Intent i = new Intent(this, SettingsActivity.class);
+            startActivity(i);
+        } catch (Throwable ignored) {
+        }
+    }
 
-        if (Build.VERSION.SDK_INT >= 33) {
-            registerReceiver(badgeReceiver, badgeFilter, Context.RECEIVER_NOT_EXPORTED);
-            registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_EXPORTED);
-        } else {
-            registerReceiver(badgeReceiver, badgeFilter);
-            registerReceiver(packageReceiver, pkgFilter);
+    private void performGestureAction(int action) {
+        switch (action) {
+            case LauncherPrefs.GESTURE_SPOTLIGHT:
+                openSpotlight();
+                break;
+            case LauncherPrefs.GESTURE_CONTROL_CENTER:
+                openControlCenter();
+                break;
+            case LauncherPrefs.GESTURE_CUSTOMIZE:
+                openCustomizeSheet();
+                break;
+            case LauncherPrefs.GESTURE_NOTIFICATIONS:
+                expandSystemNotificationShade();
+                break;
+            default:
+                break;
+        }
+    }
+
+    private void expandSystemNotificationShade() {
+        try {
+            Object sb = getSystemService("statusbar");
+            if (sb != null) {
+                sb.getClass().getMethod("expandNotificationsPanel").invoke(sb);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void registerReceivers() {
+        if (receiversRegistered) return;
+        try {
+            IntentFilter badgeFilter = new IntentFilter(BadgeListenerService.ACTION_BADGES_UPDATED);
+            IntentFilter settingsFilter = new IntentFilter();
+            settingsFilter.addAction(SettingsActivity.ACTION_RESET_LAYOUT);
+            settingsFilter.addAction(SettingsActivity.ACTION_ADD_WIDGET);
+
+            IntentFilter pkgFilter = new IntentFilter();
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_ADDED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_REMOVED);
+            pkgFilter.addAction(Intent.ACTION_PACKAGE_CHANGED);
+            pkgFilter.addDataScheme("package");
+
+            if (Build.VERSION.SDK_INT >= 33) {
+                registerReceiver(badgeReceiver, badgeFilter, Context.RECEIVER_NOT_EXPORTED);
+                registerReceiver(settingsActionReceiver, settingsFilter, Context.RECEIVER_NOT_EXPORTED);
+                registerReceiver(packageReceiver, pkgFilter, Context.RECEIVER_EXPORTED);
+            } else {
+                registerReceiver(badgeReceiver, badgeFilter);
+                registerReceiver(settingsActionReceiver, settingsFilter);
+                registerReceiver(packageReceiver, pkgFilter);
+            }
+            receiversRegistered = true;
+        } catch (Throwable ignored) {
         }
     }
 
@@ -603,9 +692,15 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        if (prefs == null || glassEngine == null) return;
         if (gyroParallax != null) gyroParallax.start();
         mainHandler.removeCallbacks(clockTicker);
         mainHandler.post(clockTicker);
+        glassEngine.loadWallpaper(this, prefs.getWallpaperId(), prefs.getGlassFrost());
+        if (!prefs.getWeatherCity().equals(weatherData.city)) {
+            weatherData.city = prefs.getWeatherCity();
+            fetchWeather();
+        }
         appRepo.applyBadgeCounts(BadgeListenerService.getLatestCounts());
         refreshAllVisuals();
     }
@@ -620,10 +715,11 @@ public final class LauncherActivity extends Activity {
     @Override
     protected void onDestroy() {
         super.onDestroy();
-        try {
-            unregisterReceiver(badgeReceiver);
-            unregisterReceiver(packageReceiver);
-        } catch (Exception ignored) {
+        if (receiversRegistered) {
+            try { unregisterReceiver(badgeReceiver); } catch (Throwable ignored) {}
+            try { unregisterReceiver(settingsActionReceiver); } catch (Throwable ignored) {}
+            try { unregisterReceiver(packageReceiver); } catch (Throwable ignored) {}
+            receiversRegistered = false;
         }
     }
 

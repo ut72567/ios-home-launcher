@@ -7,7 +7,6 @@ import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.GridLayout;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
@@ -18,13 +17,13 @@ import com.apex.ios27launcher.graphics.IconRenderer;
 import com.apex.ios27launcher.model.AppEntry;
 import com.apex.ios27launcher.model.LauncherPrefs;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 /**
- * Swipe-right iOS 27 App Library page featuring smart frosted 2x2 category pods
- * (Suggestions, Social, Communication, Entertainment, Productivity, Utilities, etc.)
- * with direct tap-to-launch icons and a top Spotlight search bar.
+ * Swipe-right iOS 27 App Library page featuring smart frosted 2x2 category pods.
+ * Uses pure nested LinearLayout rows (zero GridLayout layout-spec crashes across OEMs).
  */
 public final class AppLibraryView extends FrameLayout {
     public interface Callback {
@@ -36,7 +35,7 @@ public final class AppLibraryView extends FrameLayout {
     private final LauncherPrefs prefs;
     private final AppRepository repo;
     private final Callback callback;
-    private final GridLayout grid;
+    private final LinearLayout rowsContainer;
     private final IconRenderer iconRenderer = new IconRenderer();
 
     public AppLibraryView(Context context, GlassEngine engine, LauncherPrefs prefs, AppRepository repo, Callback callback) {
@@ -49,11 +48,11 @@ public final class AppLibraryView extends FrameLayout {
         float d = context.getResources().getDisplayMetrics().density;
         LinearLayout root = new LinearLayout(context);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(Math.round(18 * d), Math.round(52 * d), Math.round(18 * d), Math.round(28 * d));
+        root.setPadding(Math.round(18 * d), Math.round(16 * d), Math.round(18 * d), Math.round(24 * d));
 
         // Top Liquid Glass Search Bar
         TextView searchBar = new TextView(context);
-        searchBar.setText("\uD83D\uDD0D   App Library");
+        searchBar.setText("Search App Library");
         searchBar.setTextColor(Color.argb(235, 255, 255, 255));
         searchBar.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
         searchBar.setGravity(Gravity.CENTER);
@@ -61,7 +60,7 @@ public final class AppLibraryView extends FrameLayout {
         GradientDrawable barBg = new GradientDrawable();
         barBg.setColor(Color.argb(72, 255, 255, 255));
         barBg.setCornerRadius(24 * d);
-        barBg.setStroke(Math.max(1, Math.round(1.1f * d)), Color.argb(120, 255, 255, 255));
+        barBg.setStroke(Math.max(1, Math.round(1.1f * d)), Color.argb(128, 255, 252, 245));
         searchBar.setBackground(barBg);
         searchBar.setOnClickListener(new OnClickListener() {
             @Override
@@ -69,16 +68,17 @@ public final class AppLibraryView extends FrameLayout {
                 if (callback != null) callback.onSearchBarTapped();
             }
         });
-        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+        LinearLayout.LayoutParams sLp = new LinearLayout.LayoutParams(
+                LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         sLp.bottomMargin = Math.round(18 * d);
         root.addView(searchBar, sLp);
 
         ScrollView scroll = new ScrollView(context);
         scroll.setVerticalScrollBarEnabled(false);
 
-        grid = new GridLayout(context);
-        grid.setColumnCount(2);
-        scroll.addView(grid, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+        rowsContainer = new LinearLayout(context);
+        rowsContainer.setOrientation(LinearLayout.VERTICAL);
+        scroll.addView(rowsContainer, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
         root.addView(scroll, new LinearLayout.LayoutParams(LayoutParams.MATCH_PARENT, 0, 1f));
 
         addView(root, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
@@ -86,71 +86,93 @@ public final class AppLibraryView extends FrameLayout {
     }
 
     public void refresh() {
-        grid.removeAllViews();
+        rowsContainer.removeAllViews();
         Context ctx = getContext();
         float d = ctx.getResources().getDisplayMetrics().density;
         Map<String, List<AppEntry>> groups = repo.getGroupedByCategory();
+        List<Map.Entry<String, List<AppEntry>>> entries = new ArrayList<>(groups.entrySet());
 
-        int col = 0;
-        for (Map.Entry<String, List<AppEntry>> e : groups.entrySet()) {
-            String catName = e.getKey();
-            List<AppEntry> catApps = e.getValue();
+        for (int idx = 0; idx < entries.size(); idx += 2) {
+            LinearLayout row = new LinearLayout(ctx);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
+                    LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
+            rLp.bottomMargin = Math.round(18 * d);
+            row.setLayoutParams(rLp);
 
-            LinearLayout podWrap = new LinearLayout(ctx);
-            podWrap.setOrientation(LinearLayout.VERTICAL);
-            podWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+            row.addView(buildPod(ctx, entries.get(idx).getKey(), entries.get(idx).getValue(), d));
+            View spacer = new View(ctx);
+            spacer.setLayoutParams(new LinearLayout.LayoutParams(Math.round(14 * d), 1));
+            row.addView(spacer);
 
-            GridLayout.LayoutParams gLp = new GridLayout.LayoutParams();
-            gLp.width = 0;
-            gLp.height = LayoutParams.WRAP_CONTENT;
-            gLp.columnSpec = GridLayout.spec(col % 2, 1f);
-            gLp.setMargins(Math.round(8 * d), Math.round(6 * d), Math.round(8 * d), Math.round(14 * d));
-            podWrap.setLayoutParams(gLp);
-
-            // Frosted 2x2 Pod container
-            FrameLayout pod = new FrameLayout(ctx);
-            int podSize = Math.round(156 * d);
-            GradientDrawable podBg = new GradientDrawable();
-            podBg.setColor(Color.argb(Math.round(54 + prefs.getGlassFrost() * 48), 255, 255, 255));
-            podBg.setCornerRadius(28 * d);
-            podBg.setStroke(Math.max(1, Math.round(1.1f * d)), Color.argb(128, 255, 255, 255));
-            pod.setBackground(podBg);
-            pod.setPadding(Math.round(12 * d), Math.round(12 * d), Math.round(12 * d), Math.round(12 * d));
-
-            GridLayout inner = new GridLayout(ctx);
-            inner.setColumnCount(2);
-            inner.setRowCount(2);
-            int cellSize = Math.round(62 * d);
-            for (int i = 0; i < Math.min(4, catApps.size()); i++) {
-                final AppEntry app = catApps.get(i);
-                AppIconThumb thumb = new AppIconThumb(ctx, app, glassEngine, prefs, iconRenderer);
-                GridLayout.LayoutParams tLp = new GridLayout.LayoutParams();
-                tLp.width = cellSize;
-                tLp.height = cellSize;
-                tLp.setMargins(Math.round(3 * d), Math.round(3 * d), Math.round(3 * d), Math.round(3 * d));
-                thumb.setOnClickListener(new OnClickListener() {
-                    @Override
-                    public void onClick(View v) {
-                        if (callback != null) callback.onAppSelected(app);
-                    }
-                });
-                inner.addView(thumb, tLp);
+            if (idx + 1 < entries.size()) {
+                row.addView(buildPod(ctx, entries.get(idx + 1).getKey(), entries.get(idx + 1).getValue(), d));
+            } else {
+                View empty = new View(ctx);
+                empty.setLayoutParams(new LinearLayout.LayoutParams(0, 1, 1f));
+                row.addView(empty);
             }
-            pod.addView(inner, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.CENTER));
-            podWrap.addView(pod, new LinearLayout.LayoutParams(podSize, podSize));
-
-            TextView label = new TextView(ctx);
-            label.setText(catName);
-            label.setTextColor(Color.argb(235, 255, 255, 255));
-            label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
-            label.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
-            lLp.topMargin = Math.round(6 * d);
-            podWrap.addView(label, lLp);
-
-            grid.addView(podWrap);
-            col++;
+            rowsContainer.addView(row);
         }
+    }
+
+    private View buildPod(Context ctx, String catName, List<AppEntry> catApps, float d) {
+        LinearLayout podWrap = new LinearLayout(ctx);
+        podWrap.setOrientation(LinearLayout.VERTICAL);
+        podWrap.setGravity(Gravity.CENTER_HORIZONTAL);
+        podWrap.setLayoutParams(new LinearLayout.LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f));
+
+        int podSize = Math.round(156 * d);
+        LinearLayout pod = new LinearLayout(ctx);
+        pod.setOrientation(LinearLayout.VERTICAL);
+        pod.setGravity(Gravity.CENTER);
+        pod.setPadding(Math.round(12 * d), Math.round(12 * d), Math.round(12 * d), Math.round(12 * d));
+        GradientDrawable podBg = new GradientDrawable();
+        podBg.setColor(Color.argb(Math.round(52 + prefs.getGlassFrost() * 48), 255, 255, 255));
+        podBg.setCornerRadius(30 * d);
+        podBg.setStroke(Math.max(1, Math.round(1.1f * d)), Color.argb(132, 255, 252, 245));
+        pod.setBackground(podBg);
+
+        int cellSize = Math.round(60 * d);
+        for (int r = 0; r < 2; r++) {
+            LinearLayout innerRow = new LinearLayout(ctx);
+            innerRow.setOrientation(LinearLayout.HORIZONTAL);
+            innerRow.setGravity(Gravity.CENTER);
+            for (int c = 0; c < 2; c++) {
+                int i = r * 2 + c;
+                if (i < catApps.size()) {
+                    final AppEntry app = catApps.get(i);
+                    AppIconThumb thumb = new AppIconThumb(ctx, app, glassEngine, prefs, iconRenderer);
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(cellSize, cellSize);
+                    tLp.setMargins(Math.round(4 * d), Math.round(4 * d), Math.round(4 * d), Math.round(4 * d));
+                    thumb.setOnClickListener(new OnClickListener() {
+                        @Override
+                        public void onClick(View v) {
+                            if (callback != null) callback.onAppSelected(app);
+                        }
+                    });
+                    innerRow.addView(thumb, tLp);
+                } else {
+                    View blank = new View(ctx);
+                    LinearLayout.LayoutParams tLp = new LinearLayout.LayoutParams(cellSize, cellSize);
+                    tLp.setMargins(Math.round(4 * d), Math.round(4 * d), Math.round(4 * d), Math.round(4 * d));
+                    innerRow.addView(blank, tLp);
+                }
+            }
+            pod.addView(innerRow);
+        }
+        podWrap.addView(pod, new LinearLayout.LayoutParams(podSize, podSize));
+
+        TextView label = new TextView(ctx);
+        label.setText(catName);
+        label.setTextColor(Color.argb(238, 255, 255, 255));
+        label.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12.5f);
+        label.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams lLp = new LinearLayout.LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT);
+        lLp.topMargin = Math.round(7 * d);
+        podWrap.addView(label, lLp);
+        return podWrap;
     }
 
     /** Lightweight standalone Liquid Glass icon view used inside App Library & Spotlight. */
@@ -174,6 +196,7 @@ public final class AppLibraryView extends FrameLayout {
         @Override
         protected void onDraw(android.graphics.Canvas canvas) {
             super.onDraw(canvas);
+            if (getWidth() <= 0 || getHeight() <= 0) return;
             float d = getResources().getDisplayMetrics().density;
             getLocationOnScreen(loc);
             float pad = 2f * d;

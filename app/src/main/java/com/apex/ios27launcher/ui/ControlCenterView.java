@@ -25,6 +25,7 @@ public final class ControlCenterView extends FrameLayout {
     public interface Callback {
         void onDismissRequested();
         void onCustomizeRequested();
+        void onSettingsRequested();
     }
 
     private final SystemStatusProvider status;
@@ -101,12 +102,12 @@ public final class ControlCenterView extends FrameLayout {
         });
         tileRow2.addView(torchTile);
         tileRow2.addView(spacer(context, 12, d));
-        tileRow2.addView(buildTile(context, "Glass", "Customize", false, d, new OnClickListener() {
+        tileRow2.addView(buildTile(context, "Settings", "iOS 27", false, d, new OnClickListener() {
             @Override
             public void onClick(View v) {
                 if (callback != null) {
                     callback.onDismissRequested();
-                    callback.onCustomizeRequested();
+                    callback.onSettingsRequested();
                 }
             }
         }));
